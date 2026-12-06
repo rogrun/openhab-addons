@@ -60,7 +60,7 @@ final class DreameHttpTransport {
         long started = System.nanoTime();
         String service = authentication.cloudService().label();
         logger.trace("{} POST {} authenticated={} body={}", service, path, authenticated,
-                DreameDiagnostics.sanitize(body));
+                path.endsWith("/iotfile/getDownloadUrl") ? "<omitted>" : DreameDiagnostics.sanitize(body));
         Request request = httpClient.newRequest(apiUrl() + path).method(HttpMethod.POST)
                 .timeout(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).header(HttpHeader.ACCEPT, "*/*")
                 .header(HttpHeader.ACCEPT_LANGUAGE, "en-US;q=0.8").header(HttpHeader.ACCEPT_ENCODING, "gzip, deflate")
@@ -129,7 +129,9 @@ final class DreameHttpTransport {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new DreameCloudException(service + " map download was interrupted", e);
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (TimeoutException e) {
+            throw new DreameCloudException(service + " map download timed out", e);
+        } catch (ExecutionException e) {
             throw new DreameCloudException(service + " map download failed", e);
         }
     }

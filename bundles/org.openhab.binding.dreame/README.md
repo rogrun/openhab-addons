@@ -390,6 +390,8 @@ Vacuum_DryingTime.sendCommand("3H")
 Vacuum_RoomCleaning.sendCommand("3,7")
 ```
 
+The L10s Ultra Gen 3 (`dreame.vacuum.r501h`) also accepts `MOPPING_AFTER_SWEEPING` on the `cleaning-mode` channel.
+
 ## Communication
 
 The binding refreshes the selected cloud service's OAuth token before expiry.

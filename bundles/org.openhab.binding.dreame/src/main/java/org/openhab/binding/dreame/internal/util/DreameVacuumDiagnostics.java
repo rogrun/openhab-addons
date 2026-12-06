@@ -167,6 +167,25 @@ public final class DreameVacuumDiagnostics {
         return Map.copyOf(result);
     }
 
+    /** Returns property addresses and error codes without logging response values. */
+    public static Map<String, Integer> rejectedPropertyCodes(JsonArray parameters) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        for (int i = 0; i < Math.min(parameters.size(), MAX_PARAMETERS); i++) {
+            if (parameters.get(i) instanceof JsonObject parameter && parameter.get("code") instanceof JsonPrimitive code
+                    && code.isNumber()) {
+                try {
+                    int value = code.getAsBigDecimal().intValueExact();
+                    if (value != 0) {
+                        result.put(address(parameter.get("siid")) + "/" + address(parameter.get("piid")), value);
+                    }
+                } catch (ArithmeticException | NumberFormatException e) {
+                    // Ignore malformed protocol codes.
+                }
+            }
+        }
+        return result;
+    }
+
     /** Parses bounded string results needed for structured vacuum settings. */
     public static Map<String, String> readTextPropertyResults(JsonArray parameters) {
         Map<String, String> result = new LinkedHashMap<>();

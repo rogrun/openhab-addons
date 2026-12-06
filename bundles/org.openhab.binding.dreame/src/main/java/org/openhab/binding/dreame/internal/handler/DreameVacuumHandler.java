@@ -192,6 +192,7 @@ public class DreameVacuumHandler extends BaseThingHandler {
         try {
             String encoded = account.getVacuumMap(device, () -> generation.get() == currentGeneration);
             if (encoded == null) {
+                logger.trace("Vacuum live map: action returned no frame or downloadable reference");
                 return;
             }
             synchronized (this) {
@@ -200,8 +201,12 @@ public class DreameVacuumHandler extends BaseThingHandler {
                     receiveMapData(currentGeneration, currentConnection, encoded);
                 }
             }
-        } catch (DreameCloudException | IllegalArgumentException e) {
+        } catch (DreameCloudException e) {
             logger.debug("Vacuum map query failed; retrying on the next refresh");
+            logger.trace("Vacuum live map: {}", e.getMessage());
+        } catch (IllegalArgumentException e) {
+            logger.debug("Vacuum map query failed; retrying on the next refresh");
+            logger.trace("Vacuum live map: request or frame processing rejected an invalid argument");
         } finally {
             synchronized (this) {
                 if (generation.get() == currentGeneration && connectionGeneration == currentConnection) {

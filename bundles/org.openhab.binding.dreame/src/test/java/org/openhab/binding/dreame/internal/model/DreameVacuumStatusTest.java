@@ -219,6 +219,8 @@ class DreameVacuumStatusTest {
 
     @Test
     void decodesDirectAndReversedCleaningModes() {
+        assertEquals(new StringType("MOPPING_AFTER_SWEEPING"),
+                DreameVacuumStatus.channelUpdates(Map.of("4/23", 5123), true, true).get("cleaning-mode"));
         assertEquals(new StringType("SWEEPING"),
                 DreameVacuumStatus.channelUpdates(Map.of("4/23", 0), true, false).get("cleaning-mode"));
         assertEquals(new StringType("SWEEPING_AND_MOPPING"),

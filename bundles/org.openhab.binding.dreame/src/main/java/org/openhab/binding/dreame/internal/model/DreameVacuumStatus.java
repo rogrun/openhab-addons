@@ -130,7 +130,8 @@ public final class DreameVacuumStatus {
                     case 0 -> new StringType(reversedCleaningMode ? "SWEEPING_AND_MOPPING" : "SWEEPING");
                     case 1 -> new StringType("MOPPING");
                     case 2 -> new StringType(reversedCleaningMode ? "SWEEPING" : "SWEEPING_AND_MOPPING");
-                    default -> unknown(value);
+                    case 3 -> new StringType("MOPPING_AFTER_SWEEPING");
+                    default -> throw new IllegalStateException("Invalid cleaning mode bits");
                 });
                 case "4/25" -> updates.put("base-status", switch (value) {
                     case 0 -> new StringType("IDLE");
