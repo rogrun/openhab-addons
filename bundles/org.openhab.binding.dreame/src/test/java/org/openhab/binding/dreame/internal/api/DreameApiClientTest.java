@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
@@ -28,11 +29,13 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.api.Request;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.http.HttpFields;
 import org.junit.jupiter.api.Test;
 import org.openhab.binding.dreame.internal.model.DreameDevice;
 import org.openhab.binding.dreame.internal.model.DreameMapData;
@@ -65,6 +68,12 @@ class DreameApiClientTest {
                 """);
         when(httpClient.newRequest(anyString())).thenReturn(request);
         when(request.send()).thenReturn(passwordLogin, refreshLogin, devices);
+        HttpFields.Mutable headers = HttpFields.build();
+        when(request.headers(any())).thenAnswer(invocation -> {
+            Consumer<HttpFields.Mutable> configureHeaders = invocation.getArgument(0);
+            configureHeaders.accept(headers);
+            return request;
+        });
         DreameApiClient client = new DreameApiClient(httpClient,
                 Clock.fixed(Instant.parse("2026-08-07T18:00:00Z"), ZoneOffset.UTC));
 
@@ -72,7 +81,7 @@ class DreameApiClientTest {
         assertEquals(List.of(), client.getDevices());
 
         verify(request, times(3)).send();
-        verify(request).header("Dreame-Auth", "new-token");
+        assertEquals("new-token", headers.get("Dreame-Auth"));
     }
 
     @Test
