@@ -1,0 +1,45 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.binding.aquatemp.internal;
+
+import java.util.Set;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.openhab.core.thing.ThingTypeUID;
+
+/**
+ * The {@link AquatempBindingConstants} class defines common constants, which are
+ * used across the whole binding.
+ *
+ * @author Ronny Grun - Initial contribution
+ */
+@NonNullByDefault
+public class AquatempBindingConstants {
+    public static final String BINDING_ID = "aquatemp";
+
+    // List of all Thing Type UIDs
+    public static final ThingTypeUID THING_TYPE_BRIDGE = new ThingTypeUID(BINDING_ID, "bridge");
+    public static final ThingTypeUID THING_TYPE_DEVICE = new ThingTypeUID(BINDING_ID, "device");
+
+    public static final int DEVICE_THING_TYPE_VERSION = 3;
+    public static final int BRIDGE_THING_TYPE_VERSION = 4;
+
+    public static final Set<ThingTypeUID> DISCOVERABLE_DEVICE_TYPE_UIDS = Set.of(THING_TYPE_DEVICE);
+
+    public static final String COUNT_API_CALLS = "count-api-calls";
+
+    public static final int API_TIMEOUT_MS = 20000;
+    public static final String PROPERTY_ID = "deviceId";
+
+    public static final String CHANNEL_RUN_QUERY_ONCE = "run-query-once";
+}
