@@ -103,4 +103,24 @@ class DeviceHandlerTest extends JavaTest {
         assertThat(DeviceHandler.formatOperatingMode("1"), is("Heating"));
         assertThat(DeviceHandler.formatCompressorState("0"), is("Idle"));
     }
+
+    @Test
+    void determinesOperatingStateFromCompressorAndFourWayValve() {
+        assertThat(DeviceHandler.determineOperatingState("0", "1", "35", "0", "", "2"), is("Idle"));
+        assertThat(DeviceHandler.determineOperatingState("1", "0", "35", "1", "", "2"), is("Idle"));
+        assertThat(DeviceHandler.determineOperatingState("1", "1", "0.0", "1", "", "2"), is("Idle"));
+        assertThat(DeviceHandler.determineOperatingState("1", "1", "35", "0", "", "2"), is("Heating"));
+        assertThat(DeviceHandler.determineOperatingState("1", "1", "35", "1", "", "2"), is("Cooling"));
+        assertThat(DeviceHandler.determineOperatingState("1", "1", "35", "0.0", "", "2"), is("Heating"));
+        assertThat(DeviceHandler.determineOperatingState("1", "1", "35", "1.0", "", "2"), is("Cooling"));
+        assertThat(DeviceHandler.determineOperatingState("1", "1", "35", " 1.00 ", "", "2"), is("Cooling"));
+    }
+
+    @Test
+    void fallsBackWhenFourWayValveIsUnavailable() {
+        assertThat(DeviceHandler.determineOperatingState("1", "", "", "", "Cooling", "2"), is("Cooling"));
+        assertThat(DeviceHandler.determineOperatingState("1", "1", "52", "", "0", "1"), is("Cooling"));
+        assertThat(DeviceHandler.determineOperatingState("1", "1", "95", "", "1", "1"), is("Heating"));
+        assertThat(DeviceHandler.determineOperatingState("1", "", "", "", "1", "1"), is("Heating"));
+    }
 }

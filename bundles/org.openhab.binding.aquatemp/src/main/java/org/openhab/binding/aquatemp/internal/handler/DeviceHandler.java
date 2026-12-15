@@ -348,13 +348,17 @@ public class DeviceHandler extends AquatempThingHandler {
         updateOptionalQuantityChannel(data, "compressor-current", Units.AMPERE.toString(), "O08", "o08",
                 "CompressorCurrentDetect");
 
-        String operatingState = formatOperatingState(findValueByCode(data, "state_mode"));
-        if (operatingState.isBlank()) {
-            operatingState = formatOperatingMode(findValueByCode(data, "ModeType"));
-        }
-        if (operatingState.isBlank()) {
-            operatingState = formatCompressorState(findValueByCode(data, "Sys1CompState"));
-        }
+        String power = findValueByCode(data, "Power");
+        String compressorState = findValueByCode(data, "Sys1CompState");
+        String compressorFrequency = findValueByCode(data, "O07", "o07", "Sys1CompWorkingFreq");
+        String fourWayValve = findValueByCode(data, "O03", "o03");
+        String stateMode = findValueByCode(data, "state_mode");
+        String modeType = findValueByCode(data, "ModeType");
+        String operatingState = determineOperatingState(power, compressorState, compressorFrequency, fourWayValve,
+                stateMode, modeType);
+        logger.trace(
+                "Operating state inputs: Power='{}', Sys1CompState='{}', compressorFrequency='{}', O03='{}', state_mode='{}', ModeType='{}' -> '{}'",
+                power, compressorState, compressorFrequency, fourWayValve, stateMode, modeType, operatingState);
         if (!operatingState.isBlank()) {
             updateState("operating-state", StringType.valueOf(operatingState));
         }
@@ -419,6 +423,49 @@ public class DeviceHandler extends AquatempThingHandler {
             case "1" -> "Running";
             default -> value.trim();
         };
+    }
+
+    static String determineOperatingState(String power, String compressorState, String compressorFrequency,
+            String fourWayValve, String stateMode, String modeType) {
+        if ("0".equals(power.trim()) || "0".equals(compressorState.trim()) || isZero(compressorFrequency)) {
+            return "Idle";
+        }
+
+        if (hasNumericValue(fourWayValve, BigDecimal.ZERO)) {
+            return "Heating";
+        }
+        if (hasNumericValue(fourWayValve, BigDecimal.ONE)) {
+            return "Cooling";
+        }
+
+        String operatingState = formatStateMode(stateMode);
+        if (operatingState.isBlank()) {
+            operatingState = formatOperatingMode(modeType);
+        }
+        if (operatingState.isBlank()) {
+            operatingState = formatCompressorState(compressorState);
+        }
+        return operatingState;
+    }
+
+    static String formatStateMode(String value) {
+        return switch (value.trim()) {
+            case "0" -> "Cooling";
+            case "1" -> "Heating";
+            default -> formatOperatingState(value);
+        };
+    }
+
+    private static boolean isZero(String value) {
+        return hasNumericValue(value, BigDecimal.ZERO);
+    }
+
+    private static boolean hasNumericValue(String value, BigDecimal expected) {
+        try {
+            return !value.isBlank() && new BigDecimal(value.trim()).compareTo(expected) == 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     @Override
