@@ -9,7 +9,7 @@
 		<description>The bridge to communicate with the AquaTemp API</description>
 		<channels>
 			<channel id="count-api-calls" typeId="number">
-				<label>Count API Calls</label>
+				<label>API Call Count</label>
 			</channel>
 			<channel id="run-query-once" typeId="run-query-once">
 				<label>Run Device Query</label>
@@ -80,22 +80,22 @@
 		<supported-bridge-type-refs>
 			<bridge-type-ref id="bridge"/>
 		</supported-bridge-type-refs>
-		<label>AquaTemp Device</label>
+		<label>AquaTemp Heat Pump</label>
 		<channels>
 			<channel id="power-state" typeId="boolean">
 				<label>Power Switch</label>
 			</channel>
 			<channel id="inlet-temperature" typeId="temperature">
-				<label>Inlet temperature</label>
+				<label>Inlet Temperature</label>
 			</channel>
 			<channel id="outlet-temperature" typeId="temperature">
-				<label>Outlet temperature</label>
+				<label>Outlet Temperature</label>
 			</channel>
 			<channel id="ambient-temperature" typeId="temperature">
-				<label>Ambient temperature</label>
+				<label>Ambient Temperature</label>
 			</channel>
 			<channel id="target-temperature" typeId="set-temperature">
-				<label>Target temperature</label>
+				<label>Target Temperature</label>
 			</channel>
 			<channel id="silent-mode" typeId="boolean">
 				<label>Silent Mode</label>
@@ -110,10 +110,10 @@
 				<label>Actual Power</label>
 			</channel>
 			<channel id="electricity-consumption-per-hour" typeId="energy">
-				<label>Electricity Consumption per Hour</label>
+				<label>Hourly Energy Use</label>
 			</channel>
 			<channel id="compressor-output-frequency" typeId="frequency">
-				<label>Compressor Output Frequency</label>
+				<label>Compressor Frequency</label>
 			</channel>
 			<channel id="compressor-current" typeId="electric-current">
 				<label>Compressor Current</label>
@@ -125,10 +125,10 @@
 				<label>Flow Switch</label>
 			</channel>
 			<channel id="error-message" typeId="string-read-only">
-				<label>Error message</label>
+				<label>Error Message</label>
 			</channel>
 			<channel id="error-is-active" typeId="boolean-read-only">
-				<label>Error is active</label>
+				<label>Active Error</label>
 			</channel>
 		</channels>
 		<properties>

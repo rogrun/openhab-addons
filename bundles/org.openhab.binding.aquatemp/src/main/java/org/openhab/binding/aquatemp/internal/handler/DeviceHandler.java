@@ -62,6 +62,7 @@ import org.slf4j.LoggerFactory;
  *
  *
  * @author Ronny Grun - Initial contribution
+ * @author Ronny Grun - Preserve channel and link metadata during migration
  */
 @NonNullByDefault
 public class DeviceHandler extends AquatempThingHandler {
@@ -103,7 +104,7 @@ public class DeviceHandler extends AquatempThingHandler {
         logger.trace("Device handler finished initializing");
     }
 
-    private void migrateChannelIds() {
+    void migrateChannelIds() {
         List<Channel> oldChannels = thing.getChannels();
         List<Channel> newChannels = new ArrayList<>(oldChannels.size());
 
@@ -113,7 +114,10 @@ public class DeviceHandler extends AquatempThingHandler {
             String oldId = channel.getUID().getId();
             String newId = AquatempUtil.camelToHyphen(oldId);
             boolean updateChannelType = false;
-            String channelLabel = channel.getLabel();
+            if (channel.getChannelTypeUID() == null) {
+                newChannels.add(channel);
+                continue;
+            }
             String oldChannelType = AquatempUtil
                     .camelToHyphen(Objects.requireNonNull(channel.getChannelTypeUID()).toString());
             oldChannelType = oldChannelType.replace(BINDING_ID + ":", "");
@@ -145,20 +149,23 @@ public class DeviceHandler extends AquatempThingHandler {
 
                 ChannelUID oldUid = channel.getUID();
                 ChannelUID newUid = new ChannelUID(thing.getUID(), newId);
-                String channelDescription = channel.getDescription();
-                if (channelDescription == null) {
-                    channelDescription = "";
-                }
-
                 ChannelTypeUID channelTypeUID = new ChannelTypeUID(BINDING_ID, newChannelType);
-                if (channelLabel != null) {
-                    Channel newChannel = ChannelBuilder.create(newUid, channel.getAcceptedItemType())
-                            .withLabel(channelLabel).withDescription(channelDescription).withType(channelTypeUID)
-                            .withProperties(channel.getProperties()).build();
-
-                    newChannels.add(newChannel);
+                if (!oldUid.equals(newUid)
+                        && oldChannels.stream().anyMatch(existing -> existing.getUID().equals(newUid))) {
                     renameMap.put(oldUid, newUid);
+                    continue;
                 }
+                Channel newChannel = ChannelBuilder.create(newUid, channel.getAcceptedItemType())
+                        .withLabel(Objects.requireNonNullElse(channel.getLabel(), ""))
+                        .withDescription(Objects.requireNonNullElse(channel.getDescription(), ""))
+                        .withType(channelTypeUID).withProperties(channel.getProperties())
+                        .withConfiguration(channel.getConfiguration()).withDefaultTags(channel.getDefaultTags())
+                        .withKind(channel.getKind()).withAutoUpdatePolicy(channel.getAutoUpdatePolicy()).build();
+
+                newChannels.add(newChannel);
+                renameMap.put(oldUid, newUid);
+            } else {
+                newChannels.add(channel);
             }
         }
 
@@ -171,6 +178,9 @@ public class DeviceHandler extends AquatempThingHandler {
         for (Map.Entry<ChannelUID, ChannelUID> e : renameMap.entrySet()) {
             ChannelUID oldUid = e.getKey();
             ChannelUID newUid = e.getValue();
+            if (oldUid.equals(newUid)) {
+                continue;
+            }
 
             Collection<ItemChannelLink> links = new ArrayList<>(linkRegistry.getLinks(oldUid));
 
@@ -183,7 +193,7 @@ public class DeviceHandler extends AquatempThingHandler {
                         logger.warn("Could not remove old link {} -> {}: {}", item, oldUid, ex.getMessage());
                     }
 
-                    linkRegistry.add(new ItemChannelLink(item, newUid));
+                    linkRegistry.add(new ItemChannelLink(item, newUid, link.getConfiguration()));
                     logger.info("Re-linked item '{}' from '{}' to '{}'", item, oldUid.getId(), newUid.getId());
                 }
             }
@@ -196,8 +206,7 @@ public class DeviceHandler extends AquatempThingHandler {
         Bridge bridge = getBridge();
         AquatempBridgeHandler bridgeHandler = bridge == null ? null : (AquatempBridgeHandler) bridge.getHandler();
         if (bridgeHandler != null) {
-            bridgeHandler.updateAllDataOfDevice(this);
-            bridgeHandler.getDeviceError(this);
+            bridgeHandler.requestDeviceRefresh(this);
         }
     }
 

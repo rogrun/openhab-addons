@@ -61,7 +61,7 @@ public class AquatempDiscoveryService extends AbstractThingHandlerDiscoveryServi
     @Override
     protected void startScan() {
         stopScan();
-        thingHandler.getDevicesList().forEach(this::buildDiscoveryResult);
+        thingHandler.getDeviceNameMap().forEach(this::buildDiscoveryResult);
 
         // we clear all older results, they are not valid any longer, and we created new results
         removeOlderResults(getTimestampOfLastScan());
@@ -84,11 +84,10 @@ public class AquatempDiscoveryService extends AbstractThingHandlerDiscoveryServi
         }
     }
 
-    private void buildDiscoveryResult(String address) {
-        Map<String, String> deviceNameMap = thingHandler.getDeviceNameMap();
+    private void buildDiscoveryResult(String address, String name) {
         ThingUID uid = new ThingUID(THING_TYPE_DEVICE, bridgeUID, address);
         Map<String, Object> properties = Map.ofEntries(entry(PROPERTY_ID, address));
-        String label = "AquaTemp Device " + deviceNameMap.get(address);
+        String label = "AquaTemp Heat Pump " + name;
         DiscoveryResult result = DiscoveryResultBuilder.create(uid).withBridge(bridgeUID).withProperties(properties)
                 .withRepresentationProperty(PROPERTY_ID).withLabel(label).build();
         thingDiscovered(result);

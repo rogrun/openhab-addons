@@ -15,6 +15,7 @@ package org.openhab.binding.aquatemp.internal.api;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,17 @@ import com.google.gson.JsonParser;
  */
 @NonNullByDefault
 class AquatempApiTest extends JavaTest {
+
+    @Test
+    void requiresAnExplicitControlAcknowledgement() throws AquatempCommunicationException {
+        AquatempApi.validateControlResponse("{\"error_code\":\"0\",\"isReusltSuc\":true,\"objectResult\":true}");
+        for (String invalid : List.of("", "{", "[]", "null", "{}", "{\"error_code\":\"0\"}",
+                "{\"error_code\":\"0\",\"isReusltSuc\":true,\"objectResult\":[]}",
+                "{\"error_code\":\"0\",\"isReusltSuc\":true,\"objectResult\":false}")) {
+            assertThrows(AquatempCommunicationException.class, () -> AquatempApi.validateControlResponse(invalid),
+                    invalid);
+        }
+    }
 
     @Test
     void legacyDeviceListUsesEmptyRequestBody() {

@@ -17,12 +17,13 @@ import static org.openhab.binding.aquatemp.internal.AquatempBindingConstants.*;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -68,6 +69,7 @@ import com.google.gson.JsonSyntaxException;
  * The {@link AquatempBridgeHandler} is responsible for handling the api connection.
  *
  * @author Ronny Grun - Initial contribution
+ * @author Ronny Grun - Preserve channel and link metadata during migration
  */
 @NonNullByDefault
 public class AquatempBridgeHandler extends BaseBridgeHandler {
@@ -84,6 +86,8 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
     protected @Nullable AquatempDiscoveryService discoveryService;
 
     private int apiCalls;
+    private final Object apiCounterLock = new Object();
+    private final Set<DeviceHandler> activeDeviceQueries = ConcurrentHashMap.newKeySet();
     private int pollingInterval = 90;
     private boolean countReset = true;
 
@@ -91,12 +95,11 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
 
     private @Nullable ScheduledFuture<?> initJob;
     private volatile boolean disposed = false;
+    private final Object pollingLock = new Object();
+    private volatile long lifecycle;
 
-    public @Nullable List<ObjectResult> devicesData;
-
-    private DeviceDTO allDevices = new DeviceDTO();
-    protected final List<String> devicesList = new ArrayList<>();
-    protected final Map<String, String> deviceNameMap = new HashMap<>();
+    private volatile List<ObjectResult> deviceStatuses = List.of();
+    private volatile Map<String, String> deviceNames = Map.of();
 
     private BridgeConfiguration config = new BridgeConfiguration();
 
@@ -110,23 +113,8 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
         this.linkRegistry = linkRegistry;
     }
 
-    /**
-     * get the devices list (needed for discovery)
-     *
-     * @return a list of the all devices
-     */
-    public List<String> getDevicesList() {
-        // return a copy of the list, so we don't run into concurrency problems
-        return new ArrayList<>(devicesList);
-    }
-
-    /**
-     * get device name map (needed for discovery)
-     *
-     * @return a map of the all devices names
-     */
     public Map<String, String> getDeviceNameMap() {
-        return new HashMap<>(deviceNameMap);
+        return deviceNames;
     }
 
     @Override
@@ -140,15 +128,16 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
 
     @Override
     public void dispose() {
-        disposed = true;
-
-        ScheduledFuture<?> currentInitJob = initJob;
-        if (currentInitJob != null) {
-            currentInitJob.cancel(true);
-            initJob = null;
+        synchronized (pollingLock) {
+            disposed = true;
+            lifecycle++;
+            stopAquatempBridgePolling();
+            ScheduledFuture<?> currentInitJob = initJob;
+            if (currentInitJob != null) {
+                currentInitJob.cancel(true);
+                initJob = null;
+            }
         }
-
-        stopAquatempBridgePolling();
     }
 
     @Override
@@ -161,13 +150,16 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
         logger.debug("Initialize Aquatemp Accountservice");
 
         this.config = getConfigAs(BridgeConfiguration.class);
-        String storedApiCalls = this.stateStorage.get(STORED_API_CALLS);
-        if (storedApiCalls != null) {
-            apiCalls = Integer.parseInt(storedApiCalls);
-        } else {
-            apiCalls = 0;
+        synchronized (apiCounterLock) {
+            String storedApiCalls = stateStorage.get(STORED_API_CALLS);
+            apiCalls = storedApiCalls == null ? 0 : Integer.parseInt(storedApiCalls);
         }
-        disposed = false;
+        final long generation;
+        synchronized (pollingLock) {
+            disposed = false;
+            generation = ++lifecycle;
+            stopAquatempBridgePolling();
+        }
 
         int thingTypeVersion = AquatempUtil.getThingTypeVersion(thing);
         if (thingTypeVersion < BRIDGE_THING_TYPE_VERSION) {
@@ -183,27 +175,36 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
         }
         api = new AquatempApi(this, httpClient, this.config.user, this.config.password, apiType,
                 this.config.productIds);
-        initJob = scheduler.schedule(() -> {
-            if (disposed) {
+        Runnable initializeBridge = () -> {
+            if (!isCurrent(generation)) {
                 return;
             }
             try {
-                if (getAllDevices()) {
+                if (getAllDevices() && isCurrent(generation)) {
                     updateBridgeStatus(ThingStatus.ONLINE);
                 }
             } catch (Exception e) {
-                if (!disposed) {
+                if (isCurrent(generation)) {
                     updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
                 }
             } finally {
-                if (!disposed) {
-                    startAquatempBridgePolling(getPollingInterval(), 1);
+                if (isCurrent(generation)) {
+                    startAquatempBridgePolling(getPollingInterval(), 1, generation);
                 }
             }
-        }, 0, TimeUnit.SECONDS);
+        };
+        synchronized (pollingLock) {
+            if (isCurrent(generation)) {
+                initJob = scheduleInitialization(initializeBridge);
+            }
+        }
     }
 
-    private void migrateChannelIds() {
+    ScheduledFuture<?> scheduleInitialization(Runnable task) {
+        return scheduler.schedule(task, 0, TimeUnit.SECONDS);
+    }
+
+    void migrateChannelIds() {
         List<Channel> oldChannels = thing.getChannels();
         List<Channel> newChannels = new ArrayList<>(oldChannels.size());
 
@@ -213,7 +214,10 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
             String oldId = channel.getUID().getId();
             String newId = AquatempUtil.camelToHyphen(oldId);
             boolean updateChannelType = false;
-            String channelLabel = channel.getLabel();
+            if (channel.getChannelTypeUID() == null) {
+                newChannels.add(channel);
+                continue;
+            }
             String channelType = AquatempUtil
                     .camelToHyphen(Objects.requireNonNull(channel.getChannelTypeUID()).toString());
             channelType = channelType.replace(BINDING_ID + ":", "");
@@ -230,14 +234,22 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
                 ChannelUID newUid = new ChannelUID(thing.getUID(), newId);
 
                 ChannelTypeUID channelTypeUID = new ChannelTypeUID(BINDING_ID, channelType);
-                if (channelLabel != null) {
-                    Channel newChannel = ChannelBuilder.create(newUid, channel.getAcceptedItemType())
-                            .withLabel(channelLabel).withType(channelTypeUID).withProperties(channel.getProperties())
-                            .build();
-
-                    newChannels.add(newChannel);
+                if (!oldUid.equals(newUid)
+                        && oldChannels.stream().anyMatch(existing -> existing.getUID().equals(newUid))) {
                     renameMap.put(oldUid, newUid);
+                    continue;
                 }
+                Channel newChannel = ChannelBuilder.create(newUid, channel.getAcceptedItemType())
+                        .withLabel(Objects.requireNonNullElse(channel.getLabel(), ""))
+                        .withDescription(Objects.requireNonNullElse(channel.getDescription(), ""))
+                        .withType(channelTypeUID).withProperties(channel.getProperties())
+                        .withConfiguration(channel.getConfiguration()).withDefaultTags(channel.getDefaultTags())
+                        .withKind(channel.getKind()).withAutoUpdatePolicy(channel.getAutoUpdatePolicy()).build();
+
+                newChannels.add(newChannel);
+                renameMap.put(oldUid, newUid);
+            } else {
+                newChannels.add(channel);
             }
         }
 
@@ -250,6 +262,9 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
         for (Map.Entry<ChannelUID, ChannelUID> e : renameMap.entrySet()) {
             ChannelUID oldUid = e.getKey();
             ChannelUID newUid = e.getValue();
+            if (oldUid.equals(newUid)) {
+                continue;
+            }
 
             Collection<ItemChannelLink> links = new ArrayList<>(linkRegistry.getLinks(oldUid));
 
@@ -261,7 +276,7 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
                     logger.warn("Could not remove old link {} -> {}: {}", item, oldUid, ex.getMessage());
                 }
 
-                linkRegistry.add(new ItemChannelLink(item, newUid));
+                linkRegistry.add(new ItemChannelLink(item, newUid, link.getConfiguration()));
                 logger.info("Re-linked item '{}' from '{}' to '{}'", item, oldUid.getId(), newUid.getId());
             }
         }
@@ -269,33 +284,45 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
     }
 
     public boolean getAllDevices() {
+        long generation = lifecycle;
         logger.trace("Loading Device List from Aquatemp Bridge");
         try {
             DeviceDTO devices = api.getAllDevices();
+            if (!isCurrent(generation)) {
+                return false;
+            }
             countApiCalls();
             if (devices != null) {
-                allDevices = devices;
                 @Nullable
-                List<ObjectResult> currentDevices = allDevices.objectResult;
-                devicesData = currentDevices;
+                List<ObjectResult> currentDevices = devices.objectResult;
                 if (currentDevices == null) {
                     logger.warn("Device list is empty.");
                 } else {
+                    Map<String, String> names = new LinkedHashMap<>();
+                    List<ObjectResult> statuses = new ArrayList<>();
                     for (ObjectResult deviceData : currentDevices) {
+                        if (deviceData == null) {
+                            continue;
+                        }
                         String deviceId = deviceData.getIdentifier();
                         String deviceNickName = deviceData.getDisplayName();
-                        if (!devicesList.contains(deviceId)) {
-                            devicesList.add(deviceId);
-                            deviceNameMap.put(deviceId, deviceNickName);
+                        if (deviceId != null && !deviceId.isBlank()) {
+                            names.put(deviceId,
+                                    deviceNickName == null || deviceNickName.isBlank() ? deviceId : deviceNickName);
+                            statuses.add(deviceData);
                         }
                         logger.trace("Device ID: {} Nickname: {}", deviceId, deviceNickName);
                     }
+                    deviceStatuses = List.copyOf(statuses);
+                    deviceNames = Map.copyOf(names);
                 }
                 return true;
             }
         } catch (AquatempCommunicationException e) {
-            updateBridgeStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
-                    "Installation not reachable");
+            if (isCurrent(generation)) {
+                updateBridgeStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                        "Installation not reachable");
+            }
         } catch (JsonSyntaxException | IllegalStateException e) {
             logger.warn("Parsing Aquatemp response fails: {}", e.getMessage());
         }
@@ -303,6 +330,7 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
     }
 
     public void getDeviceError(DeviceHandler handler) {
+        long generation = lifecycle;
         if (!api.supportsFaultData()) {
             return;
         }
@@ -311,6 +339,9 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
         try {
             if (api.supportsDeviceFaultStatus()) {
                 DeviceStatusDTO deviceStatus = api.getDeviceStatus(deviceId);
+                if (!isCurrent(generation)) {
+                    return;
+                }
                 countApiCalls();
                 Boolean isFault = deviceStatus == null || deviceStatus.objectResult == null ? null
                         : deviceStatus.objectResult.isFault;
@@ -324,6 +355,9 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
                 }
             }
             ErrorDTO errors = api.getErrorsByDevice(deviceId);
+            if (!isCurrent(generation)) {
+                return;
+            }
             countApiCalls();
             logger.trace("Errors:{}", errors);
             if (errors != null) {
@@ -333,8 +367,10 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
                 }
             }
         } catch (AquatempCommunicationException e) {
-            handler.updateThingStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
-                    "Device not reachable | {}");
+            if (isCurrent(generation)) {
+                handler.updateThingStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                        "Device not reachable");
+            }
             logger.trace("Device not reachable | {}", e.getMessage());
         } catch (JsonSyntaxException | IllegalStateException e) {
             logger.warn("Parsing Aquatemp response fails: {}", e.getMessage());
@@ -381,18 +417,27 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
     }
 
     private void countApiCalls() {
-        apiCalls++;
-        String apiCallsAsString = String.valueOf(apiCalls);
-        stateStorage.put(STORED_API_CALLS, apiCallsAsString);
+        String apiCallsAsString;
+        synchronized (apiCounterLock) {
+            apiCallsAsString = String.valueOf(++apiCalls);
+            stateStorage.put(STORED_API_CALLS, apiCallsAsString);
+        }
         updateState(COUNT_API_CALLS, DecimalType.valueOf(apiCallsAsString));
     }
 
     private void checkResetApiCalls() {
+        synchronized (apiCounterLock) {
+            resetApiCallsIfNeeded();
+        }
+    }
+
+    private void resetApiCallsIfNeeded() {
         LocalTime time = LocalTime.now();
         if (time.isAfter(LocalTime.of(0, 0, 1)) && (time.isBefore(LocalTime.of(1, 0, 0)))) {
             if (countReset) {
                 logger.debug("Resetting API call counts");
                 apiCalls = 0;
+                stateStorage.put(STORED_API_CALLS, "0");
                 countReset = false;
             }
         } else {
@@ -401,17 +446,66 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
     }
 
     private void pollingDevices() {
-        if (getAllDevices()) {
+        pollingDevices(lifecycle);
+    }
+
+    private void pollingDevices(long generation) {
+        if (!isCurrent(generation)) {
+            return;
+        }
+        if (getAllDevices() && isCurrent(generation)) {
             updateBridgeStatus(ThingStatus.ONLINE);
         }
         List<Thing> children = getThing().getThings().stream().filter(Thing::isEnabled).toList();
         for (Thing child : children) {
+            if (!isCurrent(generation)) {
+                return;
+            }
             ThingHandler childHandler = child.getHandler();
-            if (childHandler instanceof DeviceHandler && ThingHandlerHelper.isHandlerInitialized(childHandler)) {
-                // checkDeviceStatus((DeviceHandler) childHandler);
-                updateAllDataOfDevice((DeviceHandler) childHandler);
-                getDeviceError((DeviceHandler) childHandler);
-                checkDeviceStatus((DeviceHandler) childHandler);
+            if (childHandler instanceof DeviceHandler deviceHandler
+                    && ThingHandlerHelper.isHandlerInitialized(deviceHandler)) {
+                pollDevice(deviceHandler, generation);
+            }
+        }
+    }
+
+    void pollDevice(DeviceHandler handler, long generation) {
+        if (!isCurrent(generation) || !activeDeviceQueries.add(handler)) {
+            return;
+        }
+        try {
+            queryDevice(handler, generation);
+        } finally {
+            activeDeviceQueries.remove(handler);
+        }
+    }
+
+    public void requestDeviceRefresh(DeviceHandler handler) {
+        long generation = lifecycle;
+        if (!isCurrent(generation) || !activeDeviceQueries.add(handler)) {
+            return;
+        }
+        try {
+            scheduler.execute(() -> {
+                try {
+                    if (handler.getThing().getHandler() == handler) {
+                        queryDevice(handler, generation);
+                    }
+                } finally {
+                    activeDeviceQueries.remove(handler);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            activeDeviceQueries.remove(handler);
+            logger.debug("Could not schedule AquaTemp device refresh", e);
+        }
+    }
+
+    private void queryDevice(DeviceHandler handler, long generation) {
+        if (isCurrent(generation) && updateAllDataOfDevice(handler) && isCurrent(generation)) {
+            checkDeviceStatus(handler);
+            if (isCurrent(generation)) {
+                getDeviceError(handler);
             }
         }
     }
@@ -428,83 +522,112 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
         return activeDevices;
     }
 
-    public void updateAllDataOfDevice(DeviceHandler handler) {
+    public boolean updateAllDataOfDevice(DeviceHandler handler) {
+        long generation = lifecycle;
         String deviceId = handler.getDeviceId();
         logger.debug("Loading data from Device ID: {}", deviceId);
         try {
             DataDTO allData = api.getDataByCode(deviceId);
+            if (!isCurrent(generation)) {
+                return false;
+            }
             countApiCalls();
-            if (allData != null && allData.objectResult != null) {
+            if (allData != null && allData.objectResult != null && !allData.objectResult.isEmpty()) {
                 for (DataObjectResult dataObjectResult : allData.objectResult) {
                     String value = dataObjectResult.value;
                     String code = dataObjectResult.code;
                     logger.trace("DataObject: Code: {} | Value: {} ", code, value);
                 }
                 handler.handleUpdate(allData);
+                return true;
             } else {
                 handler.updateThingStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
                         "Device data is unavailable");
             }
         } catch (AquatempCommunicationException e) {
-            handler.updateThingStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
-                    "Device not reachable");
+            if (isCurrent(generation)) {
+                handler.updateThingStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                        "Device not reachable");
+            }
             logger.trace("Device not reachable | {}", e.getMessage());
         } catch (JsonSyntaxException | IllegalStateException e) {
-            logger.warn("Parsing Aquatemp response fails: {}", e.getMessage());
+            if (isCurrent(generation)) {
+                handler.updateThingStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                        "Invalid device data received");
+            }
+            logger.debug("Parsing AquaTemp device data failed: {}", e.getMessage());
         }
+        return false;
     }
 
     private void checkDeviceStatus(DeviceHandler handler) {
         logger.debug("Checking device status");
         String deviceId = handler.getDeviceId();
-        @Nullable
-        List<ObjectResult> currentDevices = allDevices.objectResult;
-        devicesData = currentDevices;
-        if (currentDevices == null) {
-            logger.warn("Device list is empty.");
-        } else {
-            for (ObjectResult deviceData : currentDevices) {
-                if (deviceId.equals(deviceData.getIdentifier())) {
-                    if ("ONLINE".equals(deviceData.deviceStatus)) {
-                        handler.updateThingStatus(ThingStatus.ONLINE);
-                    } else {
-                        handler.updateThingStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
-                                "Device not reachable");
-                        logger.trace("Device not reachable | OFFLINE");
-                    }
+        for (ObjectResult deviceData : deviceStatuses) {
+            if (deviceId.equals(deviceData.getIdentifier())) {
+                if (!"ONLINE".equals(deviceData.deviceStatus)) {
+                    handler.updateThingStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                            "Device not reachable");
+                    logger.trace("Device not reachable | OFFLINE");
                 }
             }
         }
     }
 
-    private void startAquatempBridgePolling(Integer pollingIntervalS, Integer initialDelay) {
+    private boolean isCurrent(long generation) {
+        return !disposed && lifecycle == generation;
+    }
+
+    private void startAquatempBridgePolling(int pollingIntervalS, int initialDelay, long generation) {
+        synchronized (pollingLock) {
+            if (isCurrent(generation)) {
+                schedulePolling(pollingIntervalS, initialDelay, generation);
+            }
+        }
+        if (isCurrent(generation)) {
+            updateProperty("pollingInterval [s]", String.valueOf(pollingIntervalS));
+        }
+    }
+
+    private void schedulePolling(int pollingIntervalS, int initialDelay, long generation) {
         ScheduledFuture<?> currentPollingJob = aquatempBridgePollingJob;
         if (currentPollingJob == null) {
             pollingInterval = pollingIntervalS;
-            updateProperty("pollingInterval [s]", String.valueOf(pollingInterval));
-            aquatempBridgePollingJob = scheduler.scheduleWithFixedDelay(() -> {
+            aquatempBridgePollingJob = schedulePoll(() -> {
+                if (!isCurrent(generation)) {
+                    return;
+                }
                 try {
                     api.checkExpiringToken();
+                    if (!isCurrent(generation)) {
+                        return;
+                    }
                     checkResetApiCalls();
                     if (!config.disablePolling) {
                         logger.debug("Running refresh job scheduled every {} seconds for '{}'", pollingIntervalS,
                                 getThing().getUID());
-                        pollingDevices();
+                        pollingDevices(generation);
+                        if (!isCurrent(generation)) {
+                            return;
+                        }
                         int newPollingInterval = getPollingInterval();
                         if (newPollingInterval != pollingInterval) {
-                            pollingInterval = newPollingInterval;
-                            updateBridgePollingInterval();
+                            updateBridgePollingInterval(newPollingInterval, generation);
                         }
                     }
                 } catch (RuntimeException e) {
                     logger.warn("Unexpected error while polling AquaTemp devices; polling will continue: {}",
                             e.getMessage(), e);
                 }
-            }, initialDelay, pollingIntervalS, TimeUnit.SECONDS);
+            }, initialDelay, pollingIntervalS);
         }
     }
 
-    public void stopAquatempBridgePolling() {
+    ScheduledFuture<?> schedulePoll(Runnable task, int initialDelay, int interval) {
+        return scheduler.scheduleWithFixedDelay(task, initialDelay, interval, TimeUnit.SECONDS);
+    }
+
+    private void stopAquatempBridgePolling() {
         ScheduledFuture<?> currentPollingJob = aquatempBridgePollingJob;
         if (currentPollingJob != null) {
             currentPollingJob.cancel(true);
@@ -512,17 +635,28 @@ public class AquatempBridgeHandler extends BaseBridgeHandler {
         }
     }
 
-    private void updateBridgePollingInterval() {
-        updateProperty("pollingInterval [s]", String.valueOf(pollingInterval));
-        stopAquatempBridgePolling();
-        startAquatempBridgePolling(pollingInterval, pollingInterval);
+    private void updateBridgePollingInterval(int interval, long generation) {
+        synchronized (pollingLock) {
+            if (!isCurrent(generation)) {
+                return;
+            }
+            stopAquatempBridgePolling();
+            schedulePolling(interval, interval, generation);
+        }
+        if (isCurrent(generation)) {
+            updateProperty("pollingInterval [s]", String.valueOf(interval));
+        }
     }
 
     public void updateBridgeStatus(ThingStatus status) {
-        updateStatus(status);
+        if (!disposed) {
+            updateStatus(status);
+        }
     }
 
     public void updateBridgeStatus(ThingStatus status, ThingStatusDetail statusDetail, String statusMessage) {
-        updateStatus(status, statusDetail, statusMessage);
+        if (!disposed) {
+            updateStatus(status, statusDetail, statusMessage);
+        }
     }
 }

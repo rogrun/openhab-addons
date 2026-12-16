@@ -41,8 +41,11 @@ import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 /**
  * The {@link AquatempApi} is responsible for managing all communication with
@@ -274,12 +277,28 @@ public class AquatempApi {
         String response = executePost(apiType.getBaseUrl() + path,
                 buildControlRequest(apiType, deviceCode, parameters));
         if (apiType == AquatempApiType.GO_HEATING) {
-            JsonObject result = JsonParser.parseString(response).getAsJsonObject();
-            if (!"0".equals(result.get("error_code").getAsString()) || !result.get("isReusltSuc").getAsBoolean()
-                    || !result.get("objectResult").getAsBoolean()) {
-                throw new AquatempCommunicationException("The Go Heating API rejected the control command");
-            }
+            validateControlResponse(response);
         }
+    }
+
+    static void validateControlResponse(String response) throws AquatempCommunicationException {
+        JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(response);
+        } catch (JsonParseException e) {
+            throw new AquatempCommunicationException("Invalid Go Heating control response");
+        }
+        if (!(parsed instanceof JsonObject result)) {
+            throw new AquatempCommunicationException("Invalid Go Heating control response");
+        }
+        if (!(result.get("error_code") instanceof JsonPrimitive code) || !"0".equals(code.getAsString())
+                || !isTrue(result.get("isReusltSuc")) || !isTrue(result.get("objectResult"))) {
+            throw new AquatempCommunicationException("The Go Heating API did not acknowledge the control command");
+        }
+    }
+
+    private static boolean isTrue(@Nullable JsonElement value) {
+        return value instanceof JsonPrimitive primitive && primitive.getAsBoolean();
     }
 
     public void controlTargetTemperature(String deviceCode, String value, String mode)
