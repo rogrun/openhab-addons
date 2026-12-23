@@ -27,9 +27,17 @@ class DreameVacuumCapabilitiesTest {
     @Test
     void recognizesReferencedVacuumModels() {
         assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r5039a"));
+        assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r2532w"));
+        assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r50485"));
+        assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r5048a"));
+        assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r5048h"));
+        assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r9446b"));
+        assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r9446j"));
         assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r501h"));
         assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r5089b"));
         assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r6001a"));
+        assertTrue(DreameVacuumCapabilities.isSupported("dreame.vacuum.r9538a"));
+        assertTrue(DreameVacuumCapabilities.isSupported("mova.vacuum.r2582h"));
         assertFalse(DreameVacuumCapabilities.isSupported("dreame.vacuum.unknown"));
     }
 
@@ -55,6 +63,17 @@ class DreameVacuumCapabilitiesTest {
         assertFalse(DreameVacuumCapabilities.usesReversedCleaningMode(nonLifting, false));
         assertTrue(DreameVacuumCapabilities.usesReversedCleaningMode(nonLifting, true));
         assertTrue(DreameVacuumCapabilities.usesReversedCleaningMode(lifting, false));
+    }
+
+    @Test
+    void selectsReferenceCapabilitiesForMovaModels() {
+        DreameDevice olderMova = device("mova.vacuum.r2567a", "4.3.9_3938");
+        DreameDevice movaV50 = device("mova.vacuum.r2582h", "4.3.9_4676");
+
+        assertFalse(DreameVacuumCapabilities.usesNewStateSchema(olderMova));
+        assertFalse(DreameVacuumCapabilities.usesReversedCleaningMode(olderMova, false));
+        assertTrue(DreameVacuumCapabilities.usesNewStateSchema(movaV50));
+        assertTrue(DreameVacuumCapabilities.usesReversedCleaningMode(movaV50, false));
     }
 
     private static DreameDevice device(String model, String version) {
